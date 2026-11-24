@@ -1,6 +1,6 @@
---- Yanks like `y` and also puts the files on the system clipboard (Wayland,
---- as a text/uri-list) so they can be pasted into a browser (Gmail, WhatsApp
---- web, ...). The selection is read before yanking, because yank clears it.
+--- Yanks like `y` (or cuts like `x` with arg `cut`) and also puts the files on the
+--- system clipboard (Wayland) so they can be pasted into Dolphin, a browser
+--- (Gmail, WhatsApp web, ...). The selection is read before yanking, because yank clears it.
 
 local get_files = ya.sync(function()
 	local files = {}
@@ -20,34 +20,32 @@ local function notify(content, level)
 	ya.notify { title = "yank-clip", content = content, level = level or "info", timeout = 3 }
 end
 
-local function to_uri(path)
-	return "file://" .. path:gsub("[^%w%-%._~/]", function(c) return string.format("%%%02X", c:byte()) end)
-end
+local function entry(a, b)
+	local job = b or a -- entry(job) in new yazi, entry(self, job) in old
+	local mode = (job and job.args and job.args[1]) == "cut" and "cut" or "copy"
 
-local function entry()
 	local files = get_files()
-	ya.emit("yank", {})
+	ya.emit("yank", { cut = mode == "cut" or nil })
 	if #files == 0 then
 		return
 	end
 
-	local uris = {}
+	-- clip_files.py offers text/uri-list + gnome-copied-files (+ kde-cutselection
+	-- for cut) and keeps serving the clipboard in the background.
+	local args = { mode }
 	for _, f in ipairs(files) do
-		uris[#uris + 1] = to_uri(f)
+		args[#args + 1] = f
 	end
-
-	-- wl-copy stays in the background serving the clipboard, so no pipes are kept open.
-	local status, err = Command("sh")
-		:arg { "-c", 'printf "%s" "$URIS" | wl-copy --type text/uri-list' }
-		:env("URIS", table.concat(uris, "\r\n") .. "\r\n")
+	local status, err = Command(os.getenv("HOME") .. "/bin/clip_files.py")
+		:arg(args)
 		:stdin(Command.NULL)
 		:stdout(Command.NULL)
 		:stderr(Command.NULL)
 		:status()
 	if not status or not status.success then
-		return notify("Could not set the clipboard: " .. tostring(err or "wl-copy failed"), "warn")
+		return notify("Could not set the clipboard: " .. tostring(err or "clip_files.py failed"), "warn")
 	end
-	notify("Copied " .. #files .. " file(s) to the clipboard")
+	notify((mode == "cut" and "Cut " or "Copied ") .. #files .. " file(s) to the clipboard")
 end
 
 return { entry = entry }
